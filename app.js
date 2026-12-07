@@ -1,255 +1,254 @@
 (() => {
   "use strict";
-
-  const app = document.getElementById("app");
   const config = window.SITE_CONFIG || {};
   const questions = window.QUIZ_QUESTIONS;
-  // 每次练习独立保存答案；总分由已提交答案计算，不进行累加计分。
-  let state = { screen: "home", index: 0, answers: [] };
-
-  function node(tag, className, text) {
-    const el = document.createElement(tag);
-    if (className) el.className = className;
-    if (text !== undefined) el.textContent = text;
-    return el;
-  }
-
-  function button(text, className, action) {
-    const el = node("button", className, text);
-    el.type = "button";
-    el.addEventListener("click", action);
-    return el;
-  }
-
-  function heading(text, level, className) {
-    const el = node(level, className, text);
-    el.tabIndex = -1;
-    return el;
-  }
-
-  function showScreen(content, focusTarget) {
-    app.replaceChildren(content);
-    if (focusTarget) focusTarget.focus({ preventScroll: true });
+  const app = document.getElementById("app");
+  let state = { screen: "home", name: "", mode: "自测", index: 0, answers: [], started: 0, finished: 0 };
+  const el = (tag, cls, text) => {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  };
+  const button = (text, cls, action) => {
+    const node = el("button", cls, text);
+    node.type = "button";
+    node.addEventListener("click", action);
+    return node;
+  };
+  const heading = (tag, cls, text) => {
+    const node = el(tag, cls, text);
+    node.tabIndex = -1;
+    return node;
+  };
+  function show(node, focus) {
+    app.replaceChildren(node);
+    if (focus) focus.focus({ preventScroll: true });
     window.scrollTo({ top: 0, behavior: "instant" });
   }
-
-  function localImage(container, path, alt) {
-    if (typeof path !== "string" || !path.trim()) return;
-    // 仅允许本地相对路径，不加载第三方图片服务。
-    if (/^(?:[a-z][a-z\d+.-]*:|[\\/])/i.test(path)) return;
-    const img = new Image();
-    img.alt = alt;
-    img.addEventListener("load", () => {
-      container.replaceChildren(img);
-      container.removeAttribute("aria-label");
-    });
-    img.src = path;
+  function localPath(value) {
+    return typeof value === "string" && value.length > 0 && !/^(?:[a-z][a-z\d+.-]*:|[\\/])/i.test(value);
   }
-
-  if (typeof config.eventName === "string" && config.eventName.trim()) {
-    document.getElementById("event-name").textContent = config.eventName;
+  function asset(path, alt, cls) {
+    const node = el("img", cls);
+    node.alt = alt;
+    if (localPath(path)) node.src = path;
+    return node;
   }
-  if (/^#[0-9a-f]{6}$/i.test(config.primaryColor || "")) {
+  function sourceLink(source) {
+    const link = el("a", "source-link", source.label);
+    link.href = source.url;
+    link.target = "_blank";
+    link.rel = "noopener";
+    return link;
+  }
+  if (/^#[\da-f]{6}$/i.test(config.primaryColor || "")) {
     document.documentElement.style.setProperty("--primary", config.primaryColor);
     document.querySelector('meta[name="theme-color"]').content = config.primaryColor;
-    // 自动选择深色或白色按钮文字，保证更换浅色主色后仍可辨认。
-    const rgb = config.primaryColor.slice(1).match(/../g).map(v => {
-      const channel = parseInt(v, 16) / 255;
-      return channel <= .04045 ? channel / 12.92 : ((channel + .055) / 1.055) ** 2.4;
+    const c = config.primaryColor.slice(1).match(/../g).map(x => {
+      const v = parseInt(x, 16) / 255;
+      return v <= .04045 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4;
     });
-    const luminance = rgb[0] * .2126 + rgb[1] * .7152 + rgb[2] * .0722;
-    document.documentElement.style.setProperty("--on-primary", luminance > .179 ? "#102119" : "#ffffff");
+    const light = c[0] * .2126 + c[1] * .7152 + c[2] * .0722;
+    document.documentElement.style.setProperty("--on-primary", light > .179 ? "#0b1c10" : "#ffffff");
   }
-  localImage(document.getElementById("brand-mark"), config.logoPath, "赛事 Logo");
-
   function validQuestions(list) {
-    const hasText = value => typeof value === "string" && value.trim().length > 0;
-    return Array.isArray(list) && list.length > 0 && new Set(list.map(q => q && q.id)).size === list.length &&
-      list.every(q => q && hasText(q.id) && hasText(q.category) && hasText(q.title) && hasText(q.scenario) &&
-        hasText(q.explanation) && hasText(q.takeaway) && Array.isArray(q.options) && q.options.length >= 2 &&
-        q.options.every(o => o && hasText(o.id) && hasText(o.text)) &&
-        new Set(q.options.map(o => o.id)).size === q.options.length &&
-        q.options.some(o => o.id === q.correctAnswer));
+    const text = v => typeof v === "string" && v.trim();
+    return Array.isArray(list) && list.length > 0 && list.length <= 10 &&
+      new Set(list.map(q => q && q.id)).size === list.length &&
+      list.every(q => q && [q.id, q.category, q.title, q.scenario, q.explanation, q.takeaway].every(text) &&
+        Array.isArray(q.options) && q.options.length >= 2 && q.options.every(o => o && text(o.id) && text(o.text)) &&
+        new Set(q.options.map(o => o.id)).size === q.options.length && q.options.some(o => o.id === q.correctAnswer) &&
+        Array.isArray(q.sources) && q.sources.length && q.sources.every(s => s && text(s.label) && text(s.url) && (/^https:\/\//.test(s.url) || localPath(s.url))));
   }
-
   function renderHome(focus = false) {
     state.screen = "home";
-    const page = node("div", "home-page");
-    const title = heading("越野赛志愿者岗前自测", "h1", "intro-title");
-    page.append(node("p", "section-kicker", "准备上岗 · 从这里开始"), title);
-    const hero = node("section", "hero");
-    const top = node("div", "hero-top");
-    const role = node("div", "role-pill");
-    const icon = node("span", "role-icon", "起终");
-    icon.setAttribute("aria-label", "起终点岗位图标文字占位");
-    localImage(icon, config.roleIconPath, "起终点组岗位图标");
-    role.append(icon, node("span", "", "起终点组"));
-    top.append(role, node("span", "hero-meta", "TRAIL / VOLUNTEER"));
-    const heroTitle = node("h2");
-    heroTitle.append("出发之前，", node("br"), node("span", "", "先练一次。"));
-    hero.append(top, heroTitle, node("p", "", "把现场经验，变成你的从容。\n用几个真实情境，为这一岗做好准备。"));
-    page.append(hero);
-    const facts = node("div", "quick-facts");
-    [[String(questions.length), "道", "现场情境"], [String(Math.max(1, Math.ceil(questions.length * .65))), "分钟", "预计用时"], ["不限", "次", "随时重练"]].forEach(([value, unit, label]) => {
-      const item = node("div");
-      const strong = node("strong", "", value);
-      strong.append(node("small", "", unit));
-      item.append(strong, node("span", "", label));
-      facts.append(item);
+    const page = el("div", "home-page");
+    const logo = asset(config.logoPath, config.eventName, "event-logo");
+    const content = el("div", "content home-content");
+    const titleRow = el("div", "home-title");
+    const title = heading("h1", "", "急救跑者自测");
+    titleRow.append(title, asset(config.roleIconPath, "", "role-icon"));
+    content.append(titleRow, el("p", "intro", `${questions.length} 道情境题 · 约 5–8 分钟`));
+    const form = el("form");
+    const identity = el("div", "identity");
+    const nameLabel = el("label", "", "你的姓名");
+    const name = el("input");
+    name.name = "runnerName"; name.required = true; name.maxLength = 30; name.autocomplete = "name"; name.placeholder = "用于生成成绩证书"; name.value = state.name;
+    name.addEventListener("input", () => name.setCustomValidity(""));
+    nameLabel.append(name);
+    identity.append(nameLabel);
+    const start = el("button", "primary", "开始自测"); start.type = "submit";
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      if (state.screen !== "home") return;
+      if (!name.value.trim()) { name.setCustomValidity("请填写姓名，成绩证书会显示这个名字。"); name.reportValidity(); return; }
+      state.name = name.value.trim();
+      startQuiz("自测");
     });
-    const topics = node("section", "home-section");
-    const topicsHeading = node("div", "small-heading");
-    topicsHeading.append(node("h2", "", "这一岗，练什么？"), node("span", "", "每题单选 · 即时解析"));
-    const list = node("ul", "topic-list");
-    [...new Set(questions.map(q => q.category))].forEach(topic => list.append(node("li", "", topic)));
-    topics.append(topicsHeading, list);
-    page.append(facts, topics, button("开始自测", "primary-button", startQuiz), node("p", "button-note", "不用登录，答完即可查看分数与错题"));
-    showScreen(page, focus ? title : null);
+    form.append(identity, start, el("p", "help-text", "完成后可保存署名证书，姓名与成绩不自动上传。"));
+    const source = sourceLink({label:"自测说明与依据",url:config.sourcesPath});
+    source.classList.add("home-source");
+    content.append(form, source);
+    page.append(logo, content);
+    show(page, focus ? title : null);
   }
-
-  function startQuiz() {
-    state = { screen: "quiz", index: 0, answers: Array(questions.length).fill(null) };
+  function startQuiz(mode) {
+    state = { ...state, screen: "quiz", mode, index: 0, answers: Array(questions.length).fill(null), started: Date.now(), finished: 0 };
     renderQuestion();
   }
-
   function renderQuestion() {
+    const round = state;
     const index = state.index;
     const q = questions[index];
-    const page = node("div", "quiz-page");
-    const top = node("div", "quiz-top");
-    top.append(node("h1", "", "起终点组 · 岗前自测"), button("重新开始", "text-button", () => {
-      if (window.confirm("重新开始会清空本次作答，确定重新练习吗？")) startQuiz();
+    const page = el("div", "content quiz-page");
+    const top = el("div", "quiz-header question-meta");
+    top.append(el("h1", "sr-only", "急救跑者自测"), el("span", "", `第 ${String(index + 1).padStart(2, "0")} / ${questions.length} 题`), button("重新开始", "text-button", () => {
+      if (window.confirm("重新开始会清空本轮答案，是否继续？")) startQuiz("练习");
     }));
-    const progress = node("div", "progress");
-    progress.setAttribute("role", "progressbar");
-    progress.setAttribute("aria-label", "已完成题数");
-    progress.setAttribute("aria-valuemin", "0");
-    progress.setAttribute("aria-valuemax", String(questions.length));
-    progress.setAttribute("aria-valuenow", String(state.answers.filter(Boolean).length));
-    questions.forEach((_, n) => progress.append(node("span", n < index ? "complete" : n === index ? "current" : "")));
-    const meta = node("div", "question-meta");
-    meta.append(node("span", "category", q.category), node("span", "", `第 ${index + 1} / ${questions.length} 题`));
-    const title = heading(q.title, "h2", "question-title");
-    title.id = "question-title";
-    const scenario = node("p", "scenario", q.scenario);
-    scenario.id = "question-scenario";
-    const form = node("form");
-    const fieldset = node("fieldset", "question-fieldset");
-    fieldset.setAttribute("aria-describedby", "question-scenario");
-    fieldset.append(node("legend", "", "请选择你认为最合适的做法"));
-    const options = node("div", "options");
-    const optionElements = [];
+    const progress = el("div", "progress");
+    progress.setAttribute("role", "progressbar"); progress.setAttribute("aria-label", "已完成题数");
+    progress.setAttribute("aria-valuemin", "0"); progress.setAttribute("aria-valuemax", String(questions.length)); progress.setAttribute("aria-valuenow", String(index));
+    const fill = el("span"); fill.style.width = `${index / questions.length * 100}%`; progress.append(fill);
+    const title = heading("h2", "question-title", q.title);
+    const scenario = el("p", "scenario", q.scenario); scenario.id = "scenario";
+    const form = el("form");
+    const fieldset = el("fieldset"); fieldset.setAttribute("aria-describedby", "scenario");
+    fieldset.append(el("legend", "sr-only", "单选题，请选择最合适的一项"));
+    const options = el("div", "options");
     let selected = null;
-    const submit = node("button", "primary-button", "提交答案");
-    submit.type = "submit";
-    submit.disabled = true;
+    const submit = el("button", "primary", index === questions.length - 1 ? "完成自测" : "下一题");
+    submit.type = "submit"; submit.disabled = true;
     q.options.forEach(option => {
-      const label = node("label", "option");
-      const input = node("input");
-      input.type = "radio";
-      input.name = "answer";
-      input.value = option.id;
+      const label = el("label", "option");
+      const input = el("input"); input.type = "radio"; input.name = "answer"; input.value = option.id;
       input.addEventListener("change", () => {
-        if (state.answers[index] || state.index !== index) return;
-        selected = option.id;
-        submit.disabled = false;
+        if (state !== round || state.answers[index]) return;
+        selected = option.id; submit.disabled = false;
       });
-      const text = node("span", "option-copy", option.text);
-      label.append(input, node("span", "option-letter", option.id), text);
-      optionElements.push({ label, input, text, id: option.id });
+      label.append(input, el("span", "letter", option.id), el("span", "option-copy", option.text));
       options.append(label);
     });
     fieldset.append(options);
-    const actions = node("div", "question-actions");
-    actions.append(submit, node("p", "button-note", "提交后查看解析，每题只计分一次"));
-    const feedback = node("section", "feedback");
-    feedback.hidden = true;
-    feedback.setAttribute("aria-label", "本题作答反馈");
+    const actions = el("div", "quiz-actions");
+    actions.append(submit, el("p", "help-text", "提交后不可修改，完成后查看解析。"));
+    form.append(fieldset, actions);
     form.addEventListener("submit", event => {
       event.preventDefault();
-      // 同步锁定本题：即使连续点击、按回车或重复触发 submit，也只记录一次。
-      if (!selected || state.screen !== "quiz" || state.index !== index || state.answers[index]) return;
+      // 用轮次对象、题号和已提交状态三重检查阻止重复提交及旧页面事件。
+      if (!selected || state !== round || state.screen !== "quiz" || state.index !== index || state.answers[index]) return;
       state.answers[index] = { selected, correct: selected === q.correctAnswer };
-      submit.disabled = true;
-      fieldset.disabled = true;
-      actions.hidden = true;
-      progress.setAttribute("aria-valuenow", String(state.answers.filter(Boolean).length));
-      progress.children[index].className = "complete";
-      optionElements.forEach(({ label, text, id }) => {
-        if (id === q.correctAnswer) {
-          label.classList.add("is-correct");
-          text.append(node("span", "answer-badge", id === selected ? "你的选择 · 正确答案" : "正确答案"));
-        } else if (id === selected) {
-          label.classList.add("is-wrong");
-          text.append(node("span", "answer-badge", "你的选择 · 回顾一下"));
-        }
-      });
-      const correct = state.answers[index].correct;
-      if (!correct) feedback.classList.add("wrong");
-      const feedbackTitle = heading("", "h3", "feedback-title");
-      const symbol = node("span", "status-symbol", correct ? "✓" : "×");
-      symbol.setAttribute("aria-hidden", "true");
-      feedbackTitle.append(symbol, correct ? "回答正确" : "这题答错了，记住这个细节");
-      const tip = node("div", "takeaway");
-      tip.append(node("strong", "", "现场记住这一句"), q.takeaway);
-      const next = button(index === questions.length - 1 ? "查看自测结果" : "下一题", "primary-button", () => {
-        // 防止旧按钮的重复事件跳过下一题。
-        if (state.screen !== "quiz" || state.index !== index) return;
-        next.disabled = true;
-        if (index === questions.length - 1) renderResult();
-        else { state.index += 1; renderQuestion(); }
-      });
-      feedback.append(feedbackTitle, node("p", "", q.explanation), tip, next);
-      feedback.hidden = false;
-      feedbackTitle.focus({ preventScroll: true });
-      feedback.scrollIntoView({ block: "start", behavior: "instant" });
+      submit.disabled = true; fieldset.disabled = true;
+      if (index === questions.length - 1) { state.finished = Date.now(); state.screen = "result"; renderResult(); }
+      else { state.index += 1; renderQuestion(); }
     });
-    form.append(fieldset, actions);
-    page.append(top, progress, meta, title, scenario, form, feedback);
-    showScreen(page, title);
+    page.append(top, progress, title, scenario, form);
+    show(page, title);
   }
-
+  function results() {
+    const correct = state.answers.filter(a => a && a.correct).length;
+    return { correct, score: Math.round(correct / questions.length * 100), wrong: questions.length - correct };
+  }
+  function elapsed() {
+    const seconds = Math.max(0, Math.round((state.finished - state.started) / 1000));
+    return `${Math.floor(seconds / 60)}分${String(seconds % 60).padStart(2, "0")}秒`;
+  }
+  function completedAt() {
+    return new Date(state.finished).toLocaleString("zh-CN", { timeZone: "Asia/Shanghai", hour12: false });
+  }
+  function reviewItem(q, index) {
+    const answer = state.answers[index];
+    const item = el("details", "review-item");
+    item.open = !answer.correct;
+    const summary = el("summary");
+    summary.append(el("span", `review-status${answer.correct ? " correct" : ""}`, answer.correct ? "答对" : "答错"), el("h3", "", `${index + 1}. ${q.title}`));
+    const body = el("div", "review-body");
+    const selected = q.options.find(o => o.id === answer.selected);
+    const right = q.options.find(o => o.id === q.correctAnswer);
+    body.append(el("p", "review-context", q.scenario), el("p", `review-answer${answer.correct ? "" : " wrong"}`, `你的选择 ${selected.id}：${selected.text}`));
+    if (!answer.correct) body.append(el("p", "review-answer", `正确答案 ${right.id}：${right.text}`));
+    body.append(el("p", "explanation", q.explanation), el("p", "takeaway", q.takeaway));
+    q.sources.forEach(s => body.append(sourceLink({label:`依据：${s.label}`,url:s.url})));
+    item.append(summary, body);
+    return item;
+  }
   function renderResult() {
-    state.screen = "result";
-    const correctCount = state.answers.filter(answer => answer && answer.correct).length;
-    const score = Math.round(correctCount / questions.length * 100);
-    const wrong = questions.map((question, index) => ({ question, index, answer: state.answers[index] })).filter(item => !item.answer.correct);
-    const page = node("div", "result-page");
-    const title = heading("这一岗，又多一份把握。", "h1", "result-heading");
-    page.append(node("p", "section-kicker", "练习完成 · 带着经验出发"), title);
-    const scoreCard = node("section", "score-card");
-    scoreCard.setAttribute("aria-label", "本次自测分数");
-    const scoreValue = node("p", "score-value", String(score));
-    scoreValue.append(node("span", "", "分"));
-    scoreCard.append(node("p", "score-caption", "本次自测得分"), scoreValue, node("p", "score-detail", `答对 ${correctCount} / ${questions.length} 题 · 满分 100 分`));
-    const message = node("div", "result-message");
-    message.append(node("h2", "", wrong.length ? "把遗漏的细节，再记牢一点。" : "全部答对，准备更充分了！"), node("p", "", wrong.length ? "下面是本次错题，看看正确做法，也看看原因。" : "本次没有错题。上岗前，再回顾一下这些现场要点。"));
-    const review = node("section", "review-section");
-    review.append(node("h2", "", `错题回顾 · ${wrong.length} 题`));
-    if (wrong.length) {
-      wrong.forEach(({ question: q, index, answer }) => {
-        const item = node("article", "review-item");
-        const chosen = q.options.find(option => option.id === answer.selected);
-        const right = q.options.find(option => option.id === q.correctAnswer);
-        item.append(node("span", "category", q.category), node("h3", "", `第 ${index + 1} 题 · ${q.title}`), node("p", "review-context", q.scenario), node("p", "review-wrong", `你的选择 ${chosen.id}：${chosen.text}`), node("p", "review-right", `正确答案 ${right.id}：${right.text}`), node("p", "", `解析：${q.explanation}`));
-        review.append(item);
-      });
-    } else {
-      const item = node("article", "review-item");
-      questions.forEach(q => item.append(node("p", "", q.takeaway)));
-      review.append(item);
+    const round = state;
+    const { score, correct, wrong } = results();
+    const page = el("div", "content result-page");
+    const title = heading("h1", "result-title", `${state.mode}完成`);
+    page.append(title);
+    const resultText = `${state.name}，本次${state.mode}得分 ${score} 分，答对 ${correct} / ${questions.length} 题。`;
+    const resultSummary = el("p", "result-summary", resultText);
+    page.append(resultSummary);
+    const certificate = el("section", "certificate-panel"); certificate.setAttribute("aria-label", "署名成绩证书图片");
+    const image = el("img", "certificate-image"); image.hidden = true;
+    image.alt = `${config.eventName}，急救跑者${state.mode}成绩证书。${resultText}完成于${completedAt()}。${config.certificateNote}`;
+    const status = el("p", "certificate-status", "正在生成你的成绩证书…"); status.setAttribute("role", "status");
+    const controls = el("div", "certificate-actions");
+    const download = button("保存证书图片", "primary", () => {
+      const link = el("a"); link.href = image.src;
+      link.download = `鲲鹏勇士-急救跑者-${round.name.replace(/[\\/:*?"<>|\x00-\x1f]/g, "_")}-${score}分.png`;
+      document.body.append(link); link.click(); link.remove();
+      status.classList.remove("sr-only");
+      status.textContent = "已请求保存。若未下载，可全屏查看后截图。";
+    });
+    const preview = button("全屏查看", "secondary", () => {
+      const dialog = el("dialog", "certificate-dialog"); dialog.setAttribute("aria-label", "成绩证书全屏预览");
+      const close = button("关闭预览", "dialog-close", () => dialog.close());
+      const fullImage = el("img", "certificate-full-image"); fullImage.src = image.src; fullImage.alt = image.alt;
+      dialog.append(close, fullImage, el("p", "", "长按图片保存，或使用手机截图"));
+      dialog.addEventListener("click", event => { if (event.target === dialog) dialog.close(); });
+      dialog.addEventListener("close", () => { dialog.remove(); preview.focus(); });
+      document.body.append(dialog); dialog.showModal();
+    });
+    download.disabled = true; preview.disabled = true;
+    const retry = button("重新生成证书", "text-button", () => generateCertificate()); retry.hidden = true;
+    controls.append(download, preview);
+    certificate.append(image, status, controls, retry, el("p", "help-text", "也可长按图片保存。刷新前请保存证书。"));
+    page.append(certificate);
+    let generating = false;
+    async function generateCertificate() {
+      if (generating) return;
+      generating = true; retry.hidden = true; status.textContent = "正在生成你的成绩证书…";
+      try {
+        const output = await window.createScoreCertificate({ name: round.name, mode: round.mode, score, correct, total: questions.length, completedAt: completedAt(), elapsed: elapsed() }, config);
+        if (state !== round || state.screen !== "result") return;
+        image.src = output.dataUrl; image.width = output.width; image.height = output.height;
+        await image.decode(); image.hidden = false;
+        download.disabled = false; preview.disabled = false; status.textContent = "证书已生成，可以保存或全屏截图。";
+        status.classList.add("sr-only"); resultSummary.classList.add("sr-only");
+      } catch {
+        if (state !== round || state.screen !== "result") return;
+        retry.hidden = false; status.textContent = "证书暂未生成，请重试。你的成绩仍保留在本页。";
+        status.classList.remove("sr-only"); resultSummary.classList.remove("sr-only");
+      } finally { generating = false; }
     }
-    const actions = node("div", "result-actions");
-    actions.append(button("重新练习", "primary-button", startQuiz), button("返回首页", "secondary-button", () => renderHome(true)), node("p", "button-note", "得分 = 答对题数 ÷ 总题数 × 100，四舍五入取整数"));
-    page.append(scoreCard, message, review, actions);
-    showScreen(page, title);
+    const review = el("details", "review");
+    review.append(el("summary", "review-toggle", wrong ? `错题回顾 · ${wrong} 题` : "查看题目解析"));
+    const reviewHead = el("div", "review-head");
+    const filter = el("div", "review-filter"); filter.setAttribute("aria-label", "解析筛选");
+    const list = el("div", "review-list");
+    const wrongButton = button(`错题 ${wrong}`, "", () => renderReviews(true));
+    const allButton = button(`全部 ${questions.length}`, "", () => renderReviews(false));
+    function renderReviews(onlyWrong) {
+      wrongButton.setAttribute("aria-pressed", String(onlyWrong)); allButton.setAttribute("aria-pressed", String(!onlyWrong));
+      list.replaceChildren();
+      questions.forEach((q, i) => { if (!onlyWrong || !state.answers[i].correct) list.append(reviewItem(q, i)); });
+      if (onlyWrong && wrong === 0) list.append(el("p", "no-wrong", "本次没有错题，全部答对。点击“全部”可查看每题依据。"));
+    }
+    filter.append(wrongButton, allButton); reviewHead.append(filter); review.append(reviewHead, list);
+    renderReviews(true); page.append(review);
+    const actions = el("div", "result-actions");
+    actions.append(button("重新练习", "text-button", () => startQuiz("练习")), button("返回首页", "text-button", () => renderHome(true)));
+    page.append(actions);
+    show(page, title);
+    generateCertificate();
   }
-
   if (!validQuestions(questions)) {
-    const error = node("section", "empty-state");
-    error.append(node("h1", "", "题目暂时无法加载"), node("p", "", "请检查 questions.js：至少保留一道题，每题的编号需唯一，正确答案应对应一个选项，题目及解析字段不可为空。保存后刷新重试。"));
-    showScreen(error);
-    return;
+    const error = el("div", "error-panel");
+    error.append(el("h1", "", "题库暂时无法加载"), el("p", "", "请检查 questions.js：题量须为1至10题，每题编号唯一，正确答案对应现有选项，解析和依据链接完整。"));
+    show(error); return;
   }
   renderHome();
 })();
